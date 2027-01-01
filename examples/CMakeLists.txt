@@ -1,0 +1,48 @@
+# Builds the mods in this folder and puts them into the game. To start your own, copy the folder, set where the SDK is, and leave in MODS what you want.
+cmake_minimum_required(VERSION 3.24)
+project(my_mods LANGUAGES CXX)
+set(MODS speedometer chams bike_tuner) # each one is a file of that name here
+set(MXB_SDK "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "The folder of the SDK, with include in it")
+if(NOT EXISTS "${MXB_SDK}/include/mxb/mxb.h")
+  message(FATAL_ERROR "Set MXB_SDK to the folder of the SDK, here or with build.bat -DMXB_SDK=C:/.../mxb-sdk")
+endif()
+if(NOT GAME) # where MX Bikes is: look through Steam's libraries
+  cmake_host_system_information(RESULT STEAM QUERY WINDOWS_REGISTRY "HKCU/Software/Valve/Steam" VALUE SteamPath)
+  set(LIBRARIES "")
+  if(EXISTS "${STEAM}/steamapps/libraryfolders.vdf")
+    file(STRINGS "${STEAM}/steamapps/libraryfolders.vdf" LIBRARIES REGEX "\"path\"")
+    list(TRANSFORM LIBRARIES REPLACE "^.*\"path\"[ \t]+\"([^\"]*)\".*$" "\\1")
+  endif()
+  foreach(library ${STEAM} ${LIBRARIES})
+    cmake_path(SET folder NORMALIZE "${library}/steamapps/common/MX Bikes")
+    if(EXISTS "${folder}/mxbikes.exe")
+      set(GAME "${folder}")
+    endif()
+  endforeach()
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded") # nothing else to install
+add_compile_options(/utf-8 /EHsc /W4)
+include(FetchContent) # Dear ImGui, for text and windows. It has to be the version the SDK has
+FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG 1ddd7ee13d12cf2663ca175141e38398fab39711)
+FetchContent_MakeAvailable(imgui)
+add_library(imgui STATIC ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
+target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR})
+
+if(GAME)
+  message(STATUS "The game is in ${GAME}")
+  file(MAKE_DIRECTORY "${GAME}/plugins/mxbsdk/mods")
+else()
+  message(WARNING "MX Bikes was not found: the mods stay in build. Or use build.bat -DGAME=D:/.../MX_Bikes")
+endif()
+foreach(mod ${MODS})
+  add_library(${mod} SHARED ${mod}.cpp)
+  target_include_directories(${mod} PRIVATE ${MXB_SDK}/include shared)
+  target_compile_definitions(${mod} PRIVATE NOMINMAX)
+  target_link_options(${mod} PRIVATE /PDBALTPATH:%_PDB%) # or the DLL says in which folder, and so under which name, it was built
+  target_link_libraries(${mod} PRIVATE imgui)
+  if(GAME)
+    add_custom_command(TARGET ${mod} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:${mod}> "${GAME}/plugins/mxbsdk/mods/")
+  endif()
+endforeach()
